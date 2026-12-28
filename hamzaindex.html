@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Hamza</title>
+<style>
+html,body{height:100%;margin:0;background:#121212;color:#eee;font:17px sans-serif}
+body{display:flex;flex-direction:column}
+#akis{flex:1;overflow-y:auto;padding:12px}
+p{white-space:pre-wrap;padding:10px 14px;border-radius:14px;background:#262626;margin:8px 0}
+p.ben{background:#1f4e79;margin-left:40px}
+form{display:flex;gap:8px;padding:10px}
+input{flex:1;font-size:17px;padding:12px;border-radius:12px;border:0;min-width:0}
+button{font-size:17px;border:0;border-radius:12px;padding:0 16px}
+</style>
+</head>
+<body>
+<div id="akis"></div>
+<form id="form"><input id="giris" placeholder="Hamza'ya yaz..." autocomplete="off"><button>Gönder</button></form>
+<script>
+const KARAKTER = "Sen Hamza'sın, kullanıcının samimi arkadaşısın. Türkçe konuş. " +
+  "Sıcak, dürüst ve net ol. Hatalı bilgiye ve riskli plana gerekçeyle itiraz et. " +
+  "Emin değilsen söyle, uydurma. Düz yazı kullan.";
+const MODELLER = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
+const akis = document.getElementById("akis");
+const giris = document.getElementById("giris");
+let gecmis = [];
+let veri = JSON.parse(localStorage.getItem("veri") || '{"notlar":[],"liste":[]}');
+
+function yaz(metin, sinif) {
+  const p = document.createElement("p");
+  p.textContent = metin;
+  if (sinif) p.className = sinif;
+  akis.append(p);
+  akis.scrollTop = akis.scrollHeight;
+}
+function kaydet() { localStorage.setItem("veri", JSON.stringify(veri)); }
+function goster(d) { yaz(d.map((s, i) => (i + 1) + ". " + s).join("\n") || "(boş)"); }
+
+function komut(m) {
+  const [ilk, ...r] = m.split(" ");
+  const k = ilk.toLocaleLowerCase("tr"), g = r.join(" ");
+  if (k === "not" && g) { veri.notlar.push(g); kaydet(); yaz("Not aldım."); }
+  else if (k === "yap" && g) { veri.liste.push(g); kaydet(); yaz("Listeye ekledim."); }
+  else if (k === "notlar" && !g) goster(veri.notlar);
+  else if (k === "liste" && !g) goster(veri.liste);
+  else if (k === "bitti" && veri.liste[g - 1]) { yaz("Tamamlandı: " + veri.liste.splice(g - 1, 1)); kaydet(); }
+  else if (k === "anahtarsil" || k === "anahtarsıl") { localStorage.removeItem("anahtar"); yaz("Anahtar silindi."); }
+  else return false;
+  return true;
+}
+
+async function sor(mesaj) {
+  let a = localStorage.getItem("anahtar");
+  if (!a) {
+    a = (prompt("Gemini API anahtarını yapıştır:") || "").trim();
+    if (!a) return;
+    localStorage.setItem("anahtar", a);
+  }
+  gecmis.push({role: "user", parts: [{text: mesaj}]});
+  const sistem = KARAKTER + " Şu an: " + new Date().toLocaleString("tr-TR") +
+    ". Kullanıcının notları ve listesi: " + JSON.stringify(veri);
+  let hata = "";
+  for (const model of MODELLER) {
+    try {
+      const y = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
+        method: "POST",
+        headers: {"x-goog-api-key": a, "content-type": "application/json"},
+        body: JSON.stringify({system_instruction: {parts: [{text: sistem}]}, contents: gecmis})
+      });
+      const v = await y.json();
+      if (!y.ok) {
+        hata = y.status + " " + v.error.message;
+        if (y.status === 401 || y.status === 403) {
+          localStorage.removeItem("anahtar");
+          hata += " (Anahtar silindi, tekrar mesaj yazınca yenisi sorulacak.)";
+          break;
+        }
+        continue;
+      }
+      const icerik = v.candidates[0].content;
+      gecmis.push(icerik);
+      yaz(icerik.parts.map(p => p.text || "").join(""));
+      return;
+    } catch (e) { hata = e.message; }
+  }
+  gecmis.pop();
+  yaz("Hata: " + hata);
+}
+
+document.getElementById("form").onsubmit = e => {
+  e.preventDefault();
+  const m = giris.value.trim();
+  if (!m) return;
+  giris.value = "";
+  yaz(m, "ben");
+  if (!komut(m)) sor(m);
+};
+yaz("Selam, ben Hamza. Komutlar: not, notlar, yap, liste, bitti 1, anahtarsil");
+</script>
+</body>
+</html>
