@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Hamza</title>
+<style>
+html,body{height:100%;margin:0;background:#121212;color:#eee;font:17px sans-serif}
+body{display:flex;flex-direction:column}
+#akis{flex:1;overflow-y:auto;padding:12px}
+p{white-space:pre-wrap;padding:10px 14px;border-radius:14px;background:#262626;margin:8px 0}
+p.ben{background:#1f4e79;margin-left:40px}
+form{display:flex;gap:8px;padding:10px}
+input{flex:1;font-size:17px;padding:12px;border-radius:12px;border:0;min-width:0}
+button{font-size:17px;border:0;border-radius:12px;padding:0 16px}
+</style>
+</head>
+<body>
+<div id="akis"></div>
+<form id="form"><button type="button" id="ses">🎤</button><label style="font-size:26px;align-self:center">📷<input id="foto" type="file" accept="image/*" hidden></label><input id="giris" placeholder="Hamza'ya yaz..." autocomplete="off"><button>Gönder</button></form>
+<script>
+const KARAKTER = "Sen Hamza'sın, kullanıcının samimi arkadaşısın. Türkçe konuş. " +
+  "Sıcak, dürüst ve net ol. Hatalı bilgiye ve riskli plana gerekçeyle itiraz et. " +
+  "Emin değilsen söyle, uydurma, neyin nereden doğrulanacağını belirt. Güncel haberleri göremediğini unutma. Düz yazı kullan.";
+const MODELLER = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
+const akis = document.getElementById("akis");
+const giris = document.getElementById("giris");
+let gecmis = [];
+let resim = null;
+let sesli = false, tani = null;
+const ses = document.getElementById("ses");
+function sesDur() {
+  sesli = false;
+  ses.textContent = "🎤";
+  if (tani) tani.abort();
+  speechSynthesis.cancel();
+}
+function dinle() {
+  if (!sesli) return;
+  const Tani = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Tani) { yaz("Bu tarayıcı ses tanımıyor. Chrome'da aç."); return sesDur(); }
+  let duydu = false;
+  tani = new Tani();
+  tani.lang = "tr-TR";
+  tani.onresult = e => {
+    duydu = true;
+    const m = e.results[0][0].transcript;
+    yaz(m, "ben");
+    sor(m);
+  };
+  tani.onerror = e => { if (e.error !== "aborted") yaz("Mikrofon: " + e.error); };
+  tani.onend = () => { if (!duydu) sesDur(); };
+  tani.start();
+}
+function seslendir(metin) {
+  const u = new SpeechSynthesisUtterance(metin.replace(/[*#_]/g, ""));
+  u.lang = "tr-TR";
+  u.onend = dinle;
+  speechSynthesis.speak(u);
+}
+ses.onclick = () => {
+  if (sesli) return sesDur();
+  sesli = true;
+  ses.textContent = "⏹";
+  speechSynthesis.speak(new SpeechSynthesisUtterance(" "));
+  dinle();
+};
+document.getElementById("foto").onchange = async e => {
+  const dosya = e.target.files[0];
+  e.target.value = "";
+  if (!dosya) return;
+  try {
+    const b = await createImageBitmap(dosya);
+    const o = Math.min(1, 1280 / Math.max(b.width, b.height));
+    const c = document.createElement("canvas");
+    c.width = b.width * o;
+    c.height = b.height * o;
+    c.getContext("2d").drawImage(b, 0, 0, c.width, c.height);
+    resim = c.toDataURL("image/jpeg", 0.85).split(",")[1];
+    yaz("📷 Fotoğraf eklendi. Sorunu yazıp Gönder'e bas.", "ben");
+  } catch (h) { yaz("Fotoğraf açılamadı: " + h.message); }
+};
+let veri = JSON.parse(localStorage.getItem("veri") || '{"notlar":[],"liste":[]}');
+
+function yaz(metin, sinif) {
+  const p = document.createElement("p");
+  p.textContent = metin;
+  if (sinif) p.className = sinif;
+  akis.append(p);
+  akis.scrollTop = akis.scrollHeight;
+}
+function kaydet() { localStorage.setItem("veri", JSON.stringify(veri)); }
+function goster(d) { yaz(d.map((s, i) => (i + 1) + ". " + s).join("\n") || "(boş)"); }
+
+function soyle(metin) { yaz(metin); if (sesli) seslendir(metin); }
+function hafizaYaz() {
+  if (localStorage.getItem("hafizaAcik") !== "1") return;
+  const sade = gecmis.slice(-30).map(x => ({role: x.role, parts: [{text: x.parts.map(p => p.text || "").join("")}]}));
+  localStorage.setItem("hafiza", JSON.stringify(sade));
+}
+async function viki(konu) {
+  try {
+    const v = await (await fetch("https://tr.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&gsrsearch=" + encodeURIComponent(konu))).json();
+    if (!v.query) return soyle("Vikipedi'de bulamadım.");
+    const sayfa = Object.values(v.query.pages)[0];
+    yaz("Kaynak: https://tr.wikipedia.org/?curid=" + sayfa.pageid);
+    sor(konu, "\n\nŞu Vikipedi özetine dayanarak anlat, özette olmayanı ayrıca belirt:\n" + sayfa.title + ": " + sayfa.extract);
+  } catch (e) { soyle("Vikipedi'ye ulaşılamadı."); }
+}
+async function hava(sehir) {
+  try {
+    const k = await (await fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&language=tr&name=" + encodeURIComponent(sehir))).json();
+    if (!k.results) return soyle("Şehri bulamadım.");
+    const y = k.results[0];
+    const h = await (await fetch("https://api.open-meteo.com/v1/forecast?latitude=" + y.latitude + "&longitude=" + y.longitude +
+      "&current=temperature_2m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=3")).json();
+    const d = h.daily;
+    soyle(y.name + " (" + y.country + "): şu an " + h.current.temperature_2m + " derece.\n" +
+      d.time.map((t, i) => t + ": " + d.temperature_2m_min[i] + " / " + d.temperature_2m_max[i] + " derece, yağış ihtimali yüzde " + d.precipitation_probability_max[i]).join("\n") +
+      "\nKaynak: Open-Meteo");
+  } catch (e) { soyle("Hava durumu alınamadı."); }
+}
+function komut(m) {
+  const [ilk, ...r] = m.split(" ");
+  const k = ilk.toLocaleLowerCase("tr"), g = r.join(" ");
+  if (k === "not" && g) { veri.notlar.push(g); kaydet(); yaz("Not aldım."); }
+  else if (k === "yap" && g) { veri.liste.push(g); kaydet(); yaz("Listeye ekledim."); }
+  else if (k === "notlar" && !g) goster(veri.notlar);
+  else if (k === "liste" && !g) goster(veri.liste);
+  else if (k === "bitti" && veri.liste[g - 1]) { yaz("Tamamlandı: " + veri.liste.splice(g - 1, 1)); kaydet(); }
+  else if (k === "anahtarsil" || k === "anahtarsıl") { localStorage.removeItem("anahtar"); yaz("Anahtar silindi."); }
+  else if (k === "viki" && g) viki(g);
+  else if (k === "hava" && g) hava(g);
+  else if (k === "beni" && g) { veri.profil = g; kaydet(); yaz("Seni tanıdım."); }
+  else if (k === "temizle" && !g) { gecmis = []; localStorage.removeItem("hafiza"); akis.textContent = ""; yaz("Sohbet temizlendi."); }
+  else if (k === "hafiza" && g === "ac") { localStorage.setItem("hafizaAcik", "1"); hafizaYaz(); yaz("Hafıza açık."); }
+  else if (k === "hafiza" && g === "kapat") { localStorage.removeItem("hafizaAcik"); localStorage.removeItem("hafiza"); yaz("Hafıza kapalı ve silindi."); }
+  else if ((k === "yardim" || k === "yardım") && !g) yaz("viki konu\nhava şehir\nnot yazı / notlar\nyap iş / liste / bitti 1\nbeni kendini anlat\nhafiza ac / hafiza kapat\ntemizle\nanahtarsil");
+  else return false;
+  return true;
+}
+
+async function sor(mesaj, ek = "") {
+  let a = localStorage.getItem("anahtar");
+  if (!a) {
+    a = (prompt("Gemini API anahtarını yapıştır:") || "").trim();
+    if (!a) return;
+    localStorage.setItem("anahtar", a);
+  }
+  const parcalar = [{text: mesaj + ek}];
+  if (resim) parcalar.push({inline_data: {mime_type: "image/jpeg", data: resim}});
+  gecmis.push({role: "user", parts: parcalar});
+  const sistem = KARAKTER + " Şu an: " + new Date().toLocaleString("tr-TR") +
+    ". Kullanıcının notları ve listesi: " + JSON.stringify(veri);
+  let hata = "";
+  for (const model of MODELLER) {
+    try {
+      const y = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
+        method: "POST",
+        headers: {"x-goog-api-key": a, "content-type": "application/json"},
+        body: JSON.stringify({system_instruction: {parts: [{text: sistem}]}, contents: gecmis})
+      });
+      const v = await y.json();
+      if (!y.ok) {
+        hata = y.status + " " + v.error.message;
+        if (y.status === 401 || y.status === 403) {
+          localStorage.removeItem("anahtar");
+          hata += " (Anahtar silindi, tekrar mesaj yazınca yenisi sorulacak.)";
+          break;
+        }
+        continue;
+      }
+      const icerik = v.candidates[0].content;
+      gecmis.push(icerik);
+      resim = null;
+      hafizaYaz();
+      const cevap = icerik.parts.map(p => p.text || "").join("");
+      yaz(cevap);
+      if (sesli) seslendir(cevap);
+      return;
+    } catch (e) { hata = e.message; }
+  }
+  gecmis.pop();
+  yaz("Hata: " + hata);
+  sesDur();
+}
+
+document.getElementById("form").onsubmit = e => {
+  e.preventDefault();
+  const m = giris.value.trim() || (resim ? "Bu fotoğrafta ne var?" : "");
+  if (!m) return;
+  giris.value = "";
+  yaz(m, "ben");
+  if (resim || !komut(m)) sor(m);
+};
+if (localStorage.getItem("hafizaAcik") === "1") gecmis = JSON.parse(localStorage.getItem("hafiza") || "[]");
+yaz("Selam, ben Hamza. Komutlar için: yardim");
+</script>
+</body>
+</html>
